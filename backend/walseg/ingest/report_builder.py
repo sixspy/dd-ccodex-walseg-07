@@ -47,8 +47,9 @@ def summarize_job_pages(pages: list[dict[str, Any]]) -> list[PageVerdictLine]:
 def build_job_narrative(job: dict[str, Any]) -> dict[str, Any]:
     pages = job.get("pages") or []
     verdict_lines = summarize_job_pages(pages)
-    accept = sum(1 for line in verdict_lines if line.verdict == "accept")
+    accept = sum(1 for line in verdict_lines if line.verdict in ("accept", "replay"))
     reject = sum(1 for line in verdict_lines if line.verdict == "reject")
+    conflicts = sum(1 for line in verdict_lines if line.verdict == "conflict")
     codes: dict[str, int] = {}
     for line in verdict_lines:
         if line.error_code:
@@ -56,12 +57,16 @@ def build_job_narrative(job: dict[str, Any]) -> dict[str, Any]:
     tips: list[str] = []
     for code, count in sorted(codes.items()):
         tips.append(f"{code} ×{count}：{phrase_for(code)}")
+    if conflicts:
+        tips.append(f"DUAL_HEAD_LSN ×{conflicts}：同序双头争用按先到先占裁定，落选头留存隔离廊，正式卷不双写")
     return {
         "job_key": job.get("job_key"),
         "state": job.get("state"),
+        "write_state": job.get("write_state", "none"),
         "source_name": job.get("source_name"),
         "accept_pages": accept,
         "reject_pages": reject,
+        "conflict_pages": conflicts,
         "error_breakdown": codes,
         "operator_tips": tips,
         "page_lines": [

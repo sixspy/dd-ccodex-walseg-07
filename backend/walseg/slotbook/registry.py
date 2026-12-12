@@ -37,6 +37,7 @@ def discover_faults() -> list[dict]:
                 "symptom": str(module.SYMPTOM),
                 "h3_axis": str(module.H3_AXIS),
                 "wired": bool(module.wired()),
+                "policy": str(getattr(module, "POLICY", "")),
             }
         )
     rows.sort(key=lambda item: item['cut_id'])

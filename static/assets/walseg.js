@@ -17,6 +17,8 @@ createApp({
       volumes: [],
       selectedVol: "",
       segments: [],
+      heads: [],
+      consistency: null,
       journal: [],
       faults: [],
       lastJob: null,
@@ -61,9 +63,15 @@ createApp({
     },
     async loadSegments() {
       if (!this.selectedVol) return;
-      const res = await fetch("/api/volumes/" + encodeURIComponent(this.selectedVol) + "/segments", { credentials: "include" });
-      const data = await res.json();
-      this.segments = data.items || [];
+      const key = encodeURIComponent(this.selectedVol);
+      const [segRes, headRes, conRes] = await Promise.all([
+        fetch("/api/volumes/" + key + "/segments", { credentials: "include" }),
+        fetch("/api/volumes/" + key + "/heads", { credentials: "include" }),
+        fetch("/api/volumes/" + key + "/consistency", { credentials: "include" }),
+      ]);
+      this.segments = (await segRes.json()).items || [];
+      this.heads = (await headRes.json()).items || [];
+      this.consistency = (await conRes.json()).report || null;
     },
     async loadJournal() {
       const res = await fetch("/api/journal/recent", { credentials: "include" });
@@ -81,7 +89,9 @@ createApp({
     },
     async onIngested(outcome) {
       this.lastJob = outcome;
-      await Promise.all([this.loadVolumes(), this.loadSegments(), this.loadJournal()]);
+      // 先刷段卷卡（used_pages），再刷段/头/一致性，避免账实两栏短暂不同源。
+      await this.loadVolumes();
+      await Promise.all([this.loadSegments(), this.loadJournal()]);
     },
     setView(name) { this.view = name; },
   },
@@ -98,6 +108,7 @@ createApp({
     </header>
     <main class="main">
       <WalsegSegmentDeck v-show="view==='segments'" :volumes="volumes" :segments="segments"
+        :heads="heads" :consistency="consistency"
         :selected-vol="selectedVol" @select-vol="onSelectVol"/>
       <WalsegIngestLane v-show="view==='ingest'" :volumes="volumes" :selected-vol="selectedVol"
         :last-job="lastJob" @ingested="onIngested"/>

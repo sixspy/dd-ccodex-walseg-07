@@ -7,10 +7,12 @@ import json
 from pathlib import Path
 
 from walseg.settings import fixtures_dir
+from walseg.ingest.pipeline import page_sha
 from walseg.store.repos import (
     JournalRepo,
     OperatorRepo,
     QuarantineRepo,
+    SegmentHeadRepo,
     SegmentRepo,
     VolumeRepo,
 )
@@ -29,20 +31,23 @@ def ensure_seeded(store: SqliteStore) -> None:
     op_repo = OperatorRepo(store)
     vol_repo = VolumeRepo(store)
     seg_repo = SegmentRepo(store)
+    head_repo = SegmentHeadRepo(store)
     journal = JournalRepo(store)
     for user in payload.get("operators", []):
         op_repo.insert(user["login"], user["display_name"], hash_password(user["password"]), user.get("role", "loader"))
     for vol in payload.get("volumes", []):
+        seed_used = vol.get("used_pages", 0)
         store.execute(
             """
-            INSERT INTO segment_volumes(vol_key, shard_id, quota_pages, used_pages, status, note)
-            VALUES (?,?,?,?,?,?)
+            INSERT INTO segment_volumes(vol_key, shard_id, quota_pages, used_pages, baseline_pages, status, note)
+            VALUES (?,?,?,?,?,?,?)
             """,
             (
                 vol["vol_key"],
                 vol["shard_id"],
                 vol["quota_pages"],
-                vol.get("used_pages", 0),
+                seed_used,
+                seed_used,
                 vol.get("status", "open"),
                 vol.get("note", ""),
             ),
@@ -58,6 +63,18 @@ def ensure_seeded(store: SqliteStore) -> None:
                 seg.get("byte_size", 0),
                 seg.get("page_count", 0),
                 seg.get("formal_status", "formal"),
+            )
+            # 种子段同样占正式头台账：序号独占面与账实面必须同源。
+            head_repo.insert(
+                volume_id,
+                int(seg.get("last_lsn", 0)),
+                int(seg["epoch"]),
+                int(seg["seg_no"]),
+                0x01,
+                page_sha(seg["path_label"].encode("utf-8")),
+                None,
+                None,
+                source="seed",
             )
             journal.append(volume_id, seg["seg_no"], seg.get("last_lsn", 0), "seed_segment", seg.get("note", ""))
     for q in payload.get("quarantine_samples", []):

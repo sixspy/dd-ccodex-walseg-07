@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS segment_volumes (
     shard_id INTEGER NOT NULL,
     quota_pages INTEGER NOT NULL,
     used_pages INTEGER NOT NULL DEFAULT 0,
+    baseline_pages INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'open',
     note TEXT NOT NULL DEFAULT ''
 );
@@ -43,6 +44,22 @@ CREATE TABLE IF NOT EXISTS segment_files (
     UNIQUE(volume_id, seg_no)
 );
 
+CREATE TABLE IF NOT EXISTS segment_heads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    volume_id INTEGER NOT NULL,
+    lsn INTEGER NOT NULL,
+    epoch INTEGER NOT NULL,
+    seg_no INTEGER NOT NULL,
+    page_type INTEGER NOT NULL,
+    page_sha TEXT NOT NULL,
+    owner_job_id INTEGER,
+    owner_operator_id INTEGER,
+    source TEXT NOT NULL DEFAULT 'ingest',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(volume_id) REFERENCES segment_volumes(id),
+    UNIQUE(volume_id, lsn)
+);
+
 CREATE TABLE IF NOT EXISTS ingest_jobs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     job_key TEXT NOT NULL UNIQUE,
@@ -50,8 +67,10 @@ CREATE TABLE IF NOT EXISTS ingest_jobs (
     volume_id INTEGER NOT NULL,
     source_name TEXT NOT NULL,
     state TEXT NOT NULL DEFAULT 'queued',
+    write_state TEXT NOT NULL DEFAULT 'none',
     good_pages INTEGER NOT NULL DEFAULT 0,
     bad_pages INTEGER NOT NULL DEFAULT 0,
+    conflict_pages INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     finished_at TEXT,
     FOREIGN KEY(operator_id) REFERENCES operators(id),
@@ -89,4 +108,7 @@ CREATE TABLE IF NOT EXISTS quarantine_rows (
     created_at TEXT NOT NULL,
     FOREIGN KEY(volume_id) REFERENCES segment_volumes(id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_segment_heads_volume_lsn ON segment_heads(volume_id, lsn);
+CREATE INDEX IF NOT EXISTS idx_journal_volume_lsn ON journal_entries(volume_id, lsn);
 """

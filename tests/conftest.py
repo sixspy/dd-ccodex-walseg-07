@@ -21,5 +21,10 @@ def client(tmp_path, monkeypatch):
     db_file = tmp_path / "test.sqlite"
     monkeypatch.setenv("WALSEG_DB", str(db_file))
     monkeypatch.setenv("WALSEG_FIXTURES", str(ROOT / "fixtures"))
+    # get_store() 是进程级单例，不做重置会让各用例挤在同一个库上。
+    from walseg.api import deps
+
+    monkeypatch.setattr(deps, "_store", None)
     with TestClient(app) as c:
         yield c
+    monkeypatch.setattr(deps, "_store", None)

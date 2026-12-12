@@ -60,6 +60,12 @@ class VolumeRepo:
             (delta, volume_id),
         )
 
+    def set_used_pages(self, volume_id: int, used_pages: int) -> None:
+        self.store.execute(
+            "UPDATE segment_volumes SET used_pages = ? WHERE id = ?",
+            (max(0, used_pages), volume_id),
+        )
+
 
 class SegmentRepo:
     def __init__(self, store: SqliteStore) -> None:
@@ -71,6 +77,15 @@ class SegmentRepo:
             (volume_id,),
         )
         return [dict(row) for row in rows]
+
+    def by_seg(self, volume_id: int, seg_no: int):
+        return self.store.fetchone(
+            "SELECT * FROM segment_files WHERE volume_id = ? AND seg_no = ?",
+            (volume_id, seg_no),
+        )
+
+    def delete_for_volume(self, volume_id: int) -> None:
+        self.store.execute("DELETE FROM segment_files WHERE volume_id = ?", (volume_id,))
 
     def upsert_segment(
         self,
@@ -97,29 +112,98 @@ class SegmentRepo:
         )
 
 
+class SegmentHeadRepo:
+    """正式段卷页头台账：每个段卷每个逻辑序号只允许一枚正式头。"""
+
+    def __init__(self, store: SqliteStore) -> None:
+        self.store = store
+
+    def get(self, volume_id: int, lsn: int):
+        return self.store.fetchone(
+            "SELECT * FROM segment_heads WHERE volume_id = ? AND lsn = ?",
+            (volume_id, lsn),
+        )
+
+    def insert(
+        self,
+        volume_id: int,
+        lsn: int,
+        epoch: int,
+        seg_no: int,
+        page_type: int,
+        page_sha: str,
+        owner_job_id: int | None,
+        owner_operator_id: int | None,
+        source: str = "ingest",
+    ) -> int:
+        self.store.execute(
+            """
+            INSERT INTO segment_heads(volume_id, lsn, epoch, seg_no, page_type, page_sha,
+                                      owner_job_id, owner_operator_id, source, created_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?)
+            """,
+            (volume_id, lsn, epoch, seg_no, page_type, page_sha, owner_job_id, owner_operator_id, source, utc_now()),
+        )
+        row = self.store.fetchone(
+            "SELECT id FROM segment_heads WHERE volume_id = ? AND lsn = ?",
+            (volume_id, lsn),
+        )
+        return int(row["id"]) if row else 0
+
+    def list_for_volume(self, volume_id: int) -> list[dict[str, Any]]:
+        rows = self.store.fetchall(
+            "SELECT * FROM segment_heads WHERE volume_id = ? ORDER BY lsn",
+            (volume_id,),
+        )
+        return [dict(row) for row in rows]
+
+    def count_for_volume(self, volume_id: int) -> int:
+        row = self.store.fetchone(
+            "SELECT COUNT(*) AS c FROM segment_heads WHERE volume_id = ?",
+            (volume_id,),
+        )
+        return int(row["c"]) if row else 0
+
+
 class IngestRepo:
     def __init__(self, store: SqliteStore) -> None:
         self.store = store
 
-    def create_job(self, job_key: str, operator_id: int, volume_id: int, source_name: str) -> int:
+    def create_job(
+        self,
+        job_key: str,
+        operator_id: int,
+        volume_id: int,
+        source_name: str,
+        state: str = "running",
+    ) -> int:
         self.store.execute(
             """
             INSERT INTO ingest_jobs(job_key, operator_id, volume_id, source_name, state, created_at)
-            VALUES (?,?,?,?,'running',?)
+            VALUES (?,?,?,?,?,?)
             """,
-            (job_key, operator_id, volume_id, source_name, utc_now()),
+            (job_key, operator_id, volume_id, source_name, state, utc_now()),
         )
         row = self.store.fetchone("SELECT id FROM ingest_jobs WHERE job_key = ?", (job_key,))
         return int(row["id"]) if row else 0
 
-    def finish_job(self, job_id: int, state: str, good: int, bad: int) -> None:
+    def finish_job(
+        self,
+        job_id: int,
+        state: str,
+        good: int,
+        bad: int,
+        write_state: str = "none",
+        conflicts: int = 0,
+    ) -> None:
         self.store.execute(
             """
             UPDATE ingest_jobs
-            SET state = ?, good_pages = ?, bad_pages = ?, finished_at = ?
+            SET state = ?, good_pages = ?, bad_pages = ?, write_state = ?,
+                conflict_pages = ?, finished_at = ?
             WHERE id = ?
             """,
-            (state, good, bad, utc_now(), job_id),
+            (state, good, bad, write_state, conflicts, utc_now(), job_id),
         )
 
     def add_page_row(
